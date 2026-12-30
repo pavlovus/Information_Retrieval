@@ -15,12 +15,12 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
 import java.util.TreeMap;
-import java.util.function.IntFunction;
 
 /** Inverted index with term positions, which answers phrase and proximity queries exactly. */
 public final class PositionalIndex {
@@ -30,13 +30,13 @@ public final class PositionalIndex {
 
     private final Map<String, Entry> dictionary = new HashMap<>();
     private final DocumentCollection collection;
-    private final Tokenizer tokenizer;
+    private final PhraseMatcher matcher;
     private final Path postingsFile;
 
     public PositionalIndex(DocumentCollection collection, Tokenizer tokenizer, Path postingsFile) throws IOException {
         this.collection = collection;
-        this.tokenizer = tokenizer;
         this.postingsFile = postingsFile;
+        this.matcher = new PhraseMatcher(tokenizer, this::postings);
 
         SortedMap<String, List<Posting>> postings = new TreeMap<>();
         for (int docId = 0; docId < collection.size(); docId++)
@@ -60,58 +60,29 @@ public final class PositionalIndex {
         }
     }
 
-    /** Positions of the term by document id. */
-    SortedMap<Integer, int[]> postings(String term) {
-        SortedMap<Integer, int[]> postings = new TreeMap<>();
+    private PositionalPostings postings(String term) {
         Entry entry = dictionary.get(term);
-        if (entry == null) return postings;
+        if (entry == null) return PositionalPostings.EMPTY;
 
+        int[] docIds = new int[entry.documentFrequency()];
+        int[][] positions = new int[entry.documentFrequency()][];
         try (FileChannel channel = FileChannel.open(postingsFile)) {
             InputStream stream = Channels.newInputStream(channel.position(entry.offset()));
             DataInputStream in = new DataInputStream(new BufferedInputStream(stream));
-            for (int i = 0; i < entry.documentFrequency(); i++) {
-                int docId = in.readInt();
-                int[] positions = new int[in.readInt()];
-                for (int j = 0; j < positions.length; j++) positions[j] = in.readInt();
-                postings.put(docId, positions);
+            for (int i = 0; i < docIds.length; i++) {
+                docIds[i] = in.readInt();
+                positions[i] = new int[in.readInt()];
+                for (int j = 0; j < positions[i].length; j++) positions[i][j] = in.readInt();
             }
         } catch (IOException e) { throw new UncheckedIOException("Cannot read postings of '" + term + "'", e); }
-        return postings;
+        return new PositionalPostings(docIds, positions);
     }
 
-    /** Names of the documents with exactly this phrase; stop words match any word in their place. */
-    public List<String> phraseSearch(String phrase) {
-        List<Tokenizer.Token> tokens = tokenizer.tokenize(phrase);
-        return search(tokens.stream().map(Tokenizer.Token::term).toList(), i -> (previous, next) ->
-                PositionMatcher.following(previous, next, tokens.get(i).position() - tokens.get(i - 1).position()));
-    }
+    /** Names of the documents with the phrase, see {@link PhraseMatcher#phrase}. */
+    public List<String> phraseSearch(String phrase) { return names(matcher.phrase(phrase)); }
 
     /** Names of the documents with the words close to each other, see {@link ProximityQuery}. */
-    public List<String> proximitySearch(String query) {
-        ProximityQuery parsed = ProximityQuery.parse(query, tokenizer);
-        return search(parsed.terms(), i -> (previous, next) ->
-                PositionMatcher.near(previous, next, parsed.distances().get(i - 1)));
-    }
+    public List<String> proximitySearch(String query) { return names(matcher.proximity(query)); }
 
-    private interface PositionJoin {
-        int[] join(int[] previous, int[] next);
-    }
-
-    private List<String> search(List<String> terms, IntFunction<PositionJoin> joins) {
-        if (terms.isEmpty()) return List.of();
-
-        SortedMap<Integer, int[]> matches = postings(terms.get(0));
-        for (int i = 1; i < terms.size() && !matches.isEmpty(); i++) {
-            SortedMap<Integer, int[]> next = postings(terms.get(i));
-            SortedMap<Integer, int[]> joined = new TreeMap<>();
-            for (Map.Entry<Integer, int[]> match : matches.entrySet()) {
-                int[] nextPositions = next.get(match.getKey());
-                if (nextPositions == null) continue;
-                int[] positions = joins.apply(i).join(match.getValue(), nextPositions);
-                if (positions.length > 0) joined.put(match.getKey(), positions);
-            }
-            matches = joined;
-        }
-        return matches.keySet().stream().map(collection::name).toList();
-    }
+    private List<String> names(int[] docIds) { return Arrays.stream(docIds).mapToObj(collection::name).toList(); }
 }

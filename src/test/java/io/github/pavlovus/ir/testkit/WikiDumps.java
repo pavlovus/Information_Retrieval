@@ -21,10 +21,12 @@ public final class WikiDumps {
         for (Page page : pages)
             xml.append("<page><title>").append(escape(page.title())).append("</title><ns>0</ns><revision><text>")
                     .append(escape(page.text())).append("</text></revision></page>\n");
-        xml.append("</mediawiki>");
+        return compress(file, xml.append("</mediawiki>").toString());
+    }
 
+    public static Path compress(Path file, String content) throws IOException {
         try (OutputStream out = new BZip2CompressorOutputStream(Files.newOutputStream(file))) {
-            out.write(xml.toString().getBytes(StandardCharsets.UTF_8));
+            out.write(content.getBytes(StandardCharsets.UTF_8));
         }
         return file;
     }

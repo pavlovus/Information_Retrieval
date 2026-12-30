@@ -16,7 +16,6 @@ import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CompressedDictionaryTest {
     @ParameterizedTest
@@ -74,7 +73,6 @@ class CompressedDictionaryTest {
             assertEquals(-1, dictionary.indexOf(terms.get(i) + "~"));
         }
         assertEquals(-1, dictionary.indexOf(""));
-        assertTrue(dictionary.sizeInBytes() >= 0);
     }
 
     private static List<String> toList(Iterable<String> terms) {

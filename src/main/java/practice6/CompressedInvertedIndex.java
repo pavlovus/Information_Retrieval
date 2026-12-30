@@ -21,6 +21,7 @@ import javax.xml.stream.XMLStreamReader;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.*;
 
 import static practice2.InvertedIndex.and;
@@ -36,19 +37,25 @@ public class CompressedInvertedIndex {
     private final File blockDirectory;
     private final File listFile;
     private final File docTitlesFile;
-    private static final long BLOCK_SIZE_LIMIT = 256L * 1024 * 1024; // 256 MB
+    public static final long DEFAULT_BLOCK_SIZE = 256L * 1024 * 1024; // 256 MB
     private long currentBlockSize;
-    private int blockCounter;
+    private final List<File> blocks = new ArrayList<>();
+    private final long blockSizeLimit;
     private static final byte NUMBER_OF_WORDS_PER_BLOCK = 4;
 
-    public CompressedInvertedIndex(File startFile, File listFile, File blockDirectory, File docTitlesFile) {
+    public CompressedInvertedIndex(File startFile, File listFile, File blockDirectory, File docTitlesFile) throws IOException {
+        this(startFile, listFile, blockDirectory, docTitlesFile, DEFAULT_BLOCK_SIZE);
+    }
+
+    public CompressedInvertedIndex(File startFile, File listFile, File blockDirectory, File docTitlesFile,
+               long blockSizeLimit) throws IOException {
+        this.blockSizeLimit = blockSizeLimit;
         this.listFile = listFile;
         this.blockDirectory = blockDirectory;
         this.docTitlesFile = docTitlesFile;
         this.titlesPointers = new ArrayList<>();
         File[] files = FileUtil.getAll(startFile).toArray(new File[0]);
         currentBlockSize = 0;
-        blockCounter = 0;
         compressDictionary(buildIndex(files));
     }
 
@@ -195,7 +202,7 @@ public class CompressedInvertedIndex {
         return "";
     }
 
-    private Map<String, DictionaryEntry> buildIndex(File[] files) {
+    private Map<String, DictionaryEntry> buildIndex(File[] files) throws IOException {
         int docId = 0;
         Map<String, List<Integer>> blockDictionary = new HashMap<>();
 
@@ -205,17 +212,12 @@ public class CompressedInvertedIndex {
 
                     docId = parseXMLAndProcess(in, docId, blockDictionary,  docTitlesOut);
 
-                } catch (IOException e) { System.err.println("Error extracting file " + file.getName()); }
-                catch (XMLStreamException e) { System.err.println("Error parsing file " + file.getName()); }
+                } catch (XMLStreamException e) { throw new IOException("Error parsing file " + file.getName(), e); }
             }
 
             if (!blockDictionary.isEmpty()) flushBlock(blockDictionary);
-            try {
-                return mergeBlocks(blockDirectory, listFile);
-            } catch (IOException e) { System.err.println("Error merging blocks");}
-        } catch (IOException e) { System.err.println("Error building index"); }
-
-        return Map.of();
+            return mergeBlocks(listFile);
+        }
     }
 
     private InputStream extractFromBzip2(File file) throws IOException {
@@ -262,18 +264,17 @@ public class CompressedInvertedIndex {
         return docId;
     }
 
-    private void spimiInvert(Set<String> tokens, Map<String, List<Integer>> blockDictionary, int docId) {
+    private void spimiInvert(Set<String> tokens, Map<String, List<Integer>> blockDictionary, int docId) throws IOException {
         for (String token : tokens) {
-            System.out.println(token);
             blockDictionary.computeIfAbsent(token, k -> new ArrayList<>()).add(docId);
             currentBlockSize += token.length() * 2L;
             currentBlockSize += 4;
 
-            if (currentBlockSize >= BLOCK_SIZE_LIMIT) flushBlock(blockDictionary);
+            if (currentBlockSize >= blockSizeLimit) flushBlock(blockDictionary);
         }
     }
 
-    private void flushBlock(Map<String, List<Integer>> blockDictionary) {
+    private void flushBlock(Map<String, List<Integer>> blockDictionary) throws IOException {
         List<String> terms = new ArrayList<>(blockDictionary.keySet());
         Collections.sort(terms);
 
@@ -283,22 +284,25 @@ public class CompressedInvertedIndex {
                 out.writeInt(blockDictionary.get(term).size());
                 for (Integer docId : blockDictionary.get(term)) out.writeInt(docId);
             }
-        } catch (IOException e) { System.err.println("Error writing block to file "); }
+        }
 
         blockDictionary.clear();
         currentBlockSize = 0;
     }
 
-    private File getNewBlockFile() {
-        blockCounter++;
-        return new File(blockDirectory, "block_" + blockCounter + ".bin");
+    private File getNewBlockFile() throws IOException {
+        Files.createDirectories(blockDirectory.toPath());
+        File block = new File(blockDirectory, "block_" + (blocks.size() + 1) + ".bin");
+        blocks.add(block);
+        return block;
     }
 
-    private Map<String, DictionaryEntry> mergeBlocks(File blockDirectory, File listFile) throws IOException {
+    private Map<String, DictionaryEntry> mergeBlocks(File listFile) throws IOException {
         Map<String, DictionaryEntry> dictionary = new TreeMap<>();
-        File[] blockFiles = blockDirectory.listFiles(f -> f.isFile() && f.getName().endsWith(".bin"));
-        if (blockFiles == null || blockFiles.length == 0) throw new IllegalStateException("No block files to merge.");
-        PriorityQueue<TermToBlock> queue = new PriorityQueue<>(blockFiles.length);
+        // Blocks are merged in creation order, which keeps document ids ascending within a term.
+        // Only blocks of this run are taken, whatever else the directory contains.
+        File[] blockFiles = blocks.toArray(new File[0]);
+        PriorityQueue<TermToBlock> queue = new PriorityQueue<>();
         DataInputStream[] ins = new DataInputStream[blockFiles.length];
 
         for (int i = 0; i < blockFiles.length; i++) {

@@ -1,0 +1,31 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        java: [17, 21]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - name: Build and test
+        run: ./mvnw -B package
+      - name: Try the command line on the sample dump
+        run: |
+          java -jar target/ir.jar index samples/simplewiki-sample.xml.bz2 index --clusters
+          java -jar target/ir.jar search index computer science | tee result.txt
+          grep -q "Computer science" result.txt
+          java -jar target/ir.jar bench index --queries 50

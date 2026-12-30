@@ -22,6 +22,7 @@ public class InvertedIndexWithClusterPruning {
 
     private CompressedDictionary terms;
     private int[] documentFrequencies;
+    private int[] postingsCounts;
     private long[] postingsPointers;
 
     int[] documentLeaders;
@@ -33,6 +34,7 @@ public class InvertedIndexWithClusterPruning {
     private final File listFile;
     private final File docTitlesFile;
     public static final long DEFAULT_BLOCK_SIZE = 1024L * 1024 * 1024; // 1024 MB
+    private static final long LEADER_SEED = 42; // the same collection always gives the same clusters
     private long currentBlockSize;
     private final List<File> blocks = new ArrayList<>();
     private final long blockSizeLimit;
@@ -56,22 +58,20 @@ public class InvertedIndexWithClusterPruning {
 
         documentLeaders = new int[totalDocuments];
         int[] leaders = selectLeaders(totalDocuments);
-        System.out.println("Chosen leaders: " + leaders.length);
         leaderVectors = buildLeaderVectors(leaders);
-        System.out.println("Built leader vectors");
         clusterizeVectors(leaderVectors, leaders);
-        System.out.println("Finished clustering all documents");
     }
 
     private void compressDictionary(Map<String, InvertedIndex.DictionaryEntry> dictionary) {
         terms = CompressedDictionary.of(dictionary.keySet());
         documentFrequencies = dictionary.values().stream().mapToInt(entry -> entry.documentFrequency).toArray();
+        postingsCounts = dictionary.values().stream().mapToInt(entry -> entry.postingsCount).toArray();
         postingsPointers = dictionary.values().stream().mapToLong(entry -> entry.offset).toArray();
     }
 
     private Map<DocIdWithZone, Integer> getPostings(int termIdx) {
         long offset = postingsPointers[termIdx];
-        int frequency = documentFrequencies[termIdx];
+        int frequency = postingsCounts[termIdx];
         Map<DocIdWithZone, Integer> postings = new HashMap<>(frequency);
 
         try (RandomAccessFile raf = new RandomAccessFile(listFile, "r")) {
@@ -312,7 +312,9 @@ public class InvertedIndexWithClusterPruning {
                     }
                 }
 
-                dictionary.get(currentTerm).documentFrequency = totalDf;
+                InvertedIndex.DictionaryEntry entry = dictionary.get(currentTerm);
+                entry.postingsCount = totalDf;
+                entry.documentFrequency = (int) allPostings.stream().mapToLong(p -> p[1]).distinct().count();
             }
         }
 
@@ -356,6 +358,8 @@ public class InvertedIndexWithClusterPruning {
         int nearestLeader = findTheMostSimilarVector(leaderVectors,
                 leaderVectors.keySet().stream().mapToInt(i -> i).toArray(), queryVector);
 
+        if (nearestLeader < 0) return List.of();
+
         int[] clusterDocIds = getClusterDocIds(nearestLeader);
         Set<Integer> clusterSet = new HashSet<>();
         for (int id : clusterDocIds) clusterSet.add(id);
@@ -381,7 +385,8 @@ public class InvertedIndexWithClusterPruning {
         Map<Integer, Float> scores = new HashMap<>();
         for (int docId : clusterDocIds) {
             SparseVector docVector = new SparseVector(weightMaps.get(docId));
-            scores.put(docId, queryVector.cosineSimilarity(docVector));
+            float score = queryVector.cosineSimilarity(docVector);
+            if (score > 0) scores.put(docId, score);
         }
 
         return scores.entrySet().stream().sorted(Map.Entry.<Integer, Float>comparingByValue().reversed())
@@ -389,12 +394,13 @@ public class InvertedIndexWithClusterPruning {
     }
 
     private int[] selectLeaders(int totalDocuments) {
+        Random random = new Random(LEADER_SEED);
         int numberOfLeaders = (int) Math.sqrt(totalDocuments);
         List<Integer> leaders = new ArrayList<>(numberOfLeaders);
 
         for (int i = 0; i < numberOfLeaders; i++)
             while (true){
-                int randomNumber = (int) (Math.random() * totalDocuments) + 1;
+                int randomNumber = random.nextInt(totalDocuments) + 1;
                 if (!leaders.contains(randomNumber)) {
                     leaders.add(randomNumber);
                     break;

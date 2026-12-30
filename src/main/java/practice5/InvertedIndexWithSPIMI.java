@@ -214,35 +214,40 @@ public class InvertedIndexWithSPIMI {
 
     public static class XMLTextReader extends Reader {
         private final XMLStreamReader reader;
+        private char[] chunk = new char[0];
+        private int chunkPosition = 0;
+        private int chunkEnd = 0;
         private boolean finished = false;
 
         public XMLTextReader(XMLStreamReader reader) { this.reader = reader; }
 
         @Override
         public int read(char[] charBuf, int off, int len) throws IOException {
-            if (finished) return -1;
+            if (len == 0) return 0;
+            if (chunkPosition == chunkEnd && !nextChunk()) return -1;
 
+            int toCopy = Math.min(len, chunkEnd - chunkPosition);
+            System.arraycopy(chunk, chunkPosition, charBuf, off, toCopy);
+            chunkPosition += toCopy;
+            return toCopy;
+        }
+
+        private boolean nextChunk() throws IOException {
             try {
-                while (reader.hasNext()) {
+                while (!finished && reader.hasNext()) {
                     int event = reader.next();
-                    if (event == XMLStreamConstants.CHARACTERS) {
-                        char[] chars = reader.getTextCharacters();
-                        int start = reader.getTextStart();
-                        int length = reader.getTextLength();
-
-                        int toCopy = Math.min(len, length);
-                        System.arraycopy(chars, start, charBuf, off, toCopy);
-                        return toCopy;
+                    if (reader.isCharacters() && reader.getTextLength() > 0) {
+                        chunk = reader.getTextCharacters();
+                        chunkPosition = reader.getTextStart();
+                        chunkEnd = chunkPosition + reader.getTextLength();
+                        return true;
                     }
 
-                    if (event == XMLStreamConstants.END_ELEMENT && "text".equals(reader.getLocalName())) {
-                        finished = true;
-                        return -1;
-                    }
+                    if (event == XMLStreamConstants.END_ELEMENT && "text".equals(reader.getLocalName())) finished = true;
                 }
             } catch (XMLStreamException e) { throw new IOException("Error reading XML text", e); }
 
-            return -1;
+            return false;
         }
 
         @Override

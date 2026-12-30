@@ -306,7 +306,7 @@ public class CompressedInvertedIndex {
 
     private List<Integer> search(List<String> tokens) {
         List<List<Integer>> postingLists = tokens.stream().map(this::getPostings)
-                .filter(list -> !list.isEmpty()).sorted(Comparator.comparingInt(List::size)).toList();
+                .sorted(Comparator.comparingInt(List::size)).toList();
 
         if (postingLists.isEmpty()) return List.of();
 

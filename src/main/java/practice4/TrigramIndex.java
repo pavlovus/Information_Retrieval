@@ -1,130 +1,98 @@
 package practice4;
 
-import practice2.InvertedIndex.DictionaryEntry;
-import practice2.InvertedIndex.StringToId;
+import practice2.PostingLists;
+import practice6.ByteArray;
+import practice6.CompressedDictionary;
+import practice6.VByte;
 
-import java.io.*;
-import java.util.*;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.stream.IntStream;
 
-import static practice2.InvertedIndex.and;
+/**
+ * Inverted index from trigrams to terms. The most compact of the wildcard indexes: terms stay in the compressed
+ * dictionary and postings are gap-encoded. Trigrams only narrow the search, every candidate is then checked.
+ */
+public final class TrigramIndex implements WildcardIndex {
+    private static final int GRAM_LENGTH = 3;
+    private static final String PADDING = "  ";
 
-public class TrigramIndex {
-    private final Map<String, DictionaryEntry> trigramDictionary;
-    private final List<String> idToTerm;
-    private final File listFile;
-
-    public TrigramIndex(Set<String> vocabulary, File listFile) {
-        trigramDictionary = new TreeMap<>();
-        this.listFile = listFile;
-        idToTerm = new ArrayList<>(vocabulary.size());
-        buildTrigramIndex(vocabulary);
+    private static final class Postings {
+        private final ByteArray gaps = new ByteArray(4);
+        private int count = 0;
+        private int lastTermId = 0;
     }
 
-    private void buildTrigramIndex(Set<String> vocabulary) {
-        List<StringToId> grams = new ArrayList<>();
-        int termID = 0;
+    private final CompressedDictionary vocabulary;
+    private final Map<String, Postings> grams = new TreeMap<>();
+
+    public TrigramIndex(CompressedDictionary vocabulary) {
+        this.vocabulary = vocabulary;
+
+        int termId = 0;
         for (String term : vocabulary) {
-            assert idToTerm != null;
-            idToTerm.add(term);
-            term = "  ".concat(term).concat("  ");
-            int currentTermId = termID++;
-
-            Set<String> uniqueGrams = new HashSet<>();
-
-            for (int i = 0; i <= term.length() - 3; i++) uniqueGrams.add(term.substring(i, i + 3));
-
-            for (String trigram : uniqueGrams) grams.add(new StringToId(trigram, currentTermId));
-        }
-
-        grams.sort(StringToId::compareTo);
-
-        try(DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(listFile)))){
-            long offset = 0;
-            int i = 0;
-
-            while (i < grams.size()) {
-                String term = grams.get(i).getTerm();
-                trigramDictionary.put(term, new DictionaryEntry(offset, 0));
-
-                while (i < grams.size() && grams.get(i).getTerm().equals(term)) {
-                    out.writeInt(grams.get(i).getDocId());
-                    offset += Integer.BYTES;
-                    trigramDictionary.get(term).documentFrequency++;
-                    i++;
-                }
+            for (String gram : new HashSet<>(split(PADDING + term + PADDING))) {
+                Postings postings = grams.computeIfAbsent(gram, g -> new Postings());
+                VByte.write(postings.gaps, termId - postings.lastTermId);
+                postings.lastTermId = termId;
+                postings.count++;
             }
-        } catch (IOException e) { System.err.println("Error writing list of trigram to file " + listFile.getName()); }
+            termId++;
+        }
     }
 
-    private List<Integer> getPostingsOfTrigram(String trigram) {
-        DictionaryEntry entry = trigramDictionary.get(trigram);
-        if (entry == null) return Collections.emptyList();
-
-        List<Integer> postings = new ArrayList<>(entry.documentFrequency);
-
-        try (RandomAccessFile raf = new RandomAccessFile(listFile, "r")) {
-            raf.seek(entry.offset);
-
-            for (int i = 0; i < entry.documentFrequency; i++) postings.add(raf.readInt());
-        } catch (IOException e) { System.err.println("Error reading postings for trigram " + trigram); }
-
-        return postings;
-    }
-
+    @Override
     public List<String> search(String query) {
-        if (query == null) throw new IllegalArgumentException("Argument to search() is null");
-        if(query.contains("*")) {
-            List<String> result = new ArrayList<>();
-            List<Integer> possibleResults = searchForTrigrams(query);
-            for (Integer possibleResult : possibleResults) {
-                String term = idToTerm.get(possibleResult);
-                if(postfilter(query, term))  result.add(term);
-            }
-            return result;
-        }
-        return List.of(query);
+        WildcardPattern pattern = new WildcardPattern(query);
+        if (pattern.isLiteral()) return vocabulary.indexOf(query) >= 0 ? List.of(query) : List.of();
+        return candidates(pattern).mapToObj(vocabulary::term).filter(pattern::matches).toList();
     }
 
-    private List<Integer> searchForTrigrams(String query) {
-        List<List<Integer>> postingsLists = new ArrayList<>();
-
-        for (String trigram : getAllTrigrams(query)) {
-            List<Integer> current = getPostingsOfTrigram(trigram);
-            if (current.isEmpty()) return Collections.emptyList();
-            postingsLists.add(current);
+    private IntStream candidates(WildcardPattern pattern) {
+        List<Postings> postings = new ArrayList<>();
+        for (String gram : patternGrams(pattern)) {
+            Postings found = grams.get(gram);
+            if (found == null) return IntStream.empty();
+            postings.add(found);
         }
+        // Pieces shorter than a trigram cannot narrow the search
+        if (postings.isEmpty()) return IntStream.range(0, vocabulary.size());
 
-        if(!postingsLists.isEmpty()){
-            postingsLists.sort(Comparator.comparingInt(List::size));
-            List<Integer> result = new ArrayList<>(postingsLists.get(0));
-
-            for (int i = 1; i < postingsLists.size(); i++) {
-                result = and(result, postingsLists.get(i));
-                if (result.isEmpty()) return result;
-            }
-
-            return result;
-        }
-
-        return Collections.emptyList();
+        postings.sort((a, b) -> Integer.compare(a.count, b.count));
+        int[] result = decode(postings.get(0));
+        for (Postings next : postings.subList(1, postings.size())) result = PostingLists.and(result, decode(next));
+        return Arrays.stream(result);
     }
 
-    private List<String> getAllTrigrams(String query) {
-        List<String> result = new ArrayList<>();
-        String[] parts = query.split("\\*");
-
-        for (int i = 0; i < parts.length; i++) {
-            String part = parts[i];
+    private static Set<String> patternGrams(WildcardPattern pattern) {
+        List<String> parts = pattern.parts();
+        Set<String> result = new HashSet<>();
+        for (int i = 0; i < parts.size(); i++) {
+            String part = parts.get(i);
             if (part.isEmpty()) continue;
-            if (i == 0 && !query.startsWith("*")) part = "  " + part;
-            if (i == parts.length - 1 && !query.endsWith("*")) part = part + "  ";
-            if (part.length() < 3) continue;
-
-            for (int j = 0; j <= part.length() - 3; j++) result.add(part.substring(j, j + 3));
+            if (i == 0) part = PADDING + part;
+            if (i == parts.size() - 1) part = part + PADDING;
+            result.addAll(split(part));
         }
-
         return result;
     }
 
-    private boolean postfilter(String query, String term) { return term.matches(query.replace("*", ".*")); }
+    private static List<String> split(String text) {
+        List<String> result = new ArrayList<>();
+        for (int i = 0; i + GRAM_LENGTH <= text.length(); i++) result.add(text.substring(i, i + GRAM_LENGTH));
+        return result;
+    }
+
+    private static int[] decode(Postings postings) {
+        ByteBuffer in = postings.gaps.view();
+        int[] termIds = new int[postings.count];
+        for (int i = 0, termId = 0; i < termIds.length; i++) termIds[i] = termId += VByte.read(in);
+        return termIds;
+    }
 }

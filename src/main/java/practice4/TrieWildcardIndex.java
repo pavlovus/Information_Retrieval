@@ -1,35 +1,39 @@
 package practice4;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-public class TrieWildcardIndex {
-    private final Trie prefixTrie;
-    private final Trie reverseTrie;
+/**
+ * A trie of terms and a trie of reversed terms: {@code pre*} is a walk in the first, {@code *suf} in the second,
+ * {@code pre*suf} is their intersection. Patterns open at both ends have to scan the whole vocabulary.
+ */
+public final class TrieWildcardIndex implements WildcardIndex {
+    private final Trie prefixes = new Trie();
+    private final Trie suffixes = new Trie();
 
-    public TrieWildcardIndex(Set<String> vocabulary) {
-        prefixTrie = new Trie();
-        reverseTrie = new Trie();
+    public TrieWildcardIndex(Iterable<String> vocabulary) {
         for (String term : vocabulary) {
-            prefixTrie.add(term);
-            reverseTrie.add(new StringBuilder(term).reverse().toString());
+            prefixes.add(term);
+            suffixes.add(reverse(term));
         }
     }
 
+    @Override
     public List<String> search(String query) {
-        if (query == null) throw new IllegalArgumentException("Argument to search() is null");
-        if(query.endsWith("*")) return prefixTrie.keysWithPrefix(query.substring(0, query.length() -1));
-        if(query.startsWith("*")) {
-            List<String> reversed = reverseTrie.keysWithPrefix(new StringBuilder(query.substring(1)).reverse().toString());
-            return reversed.stream().map(s -> new StringBuilder(s).reverse().toString()).toList();
-        }
-        if(query.contains("*")) {
-            int  start = query.indexOf("*");
-            List<String> prefixes = prefixTrie.keysWithPrefix(query.substring(0, start));
-            List<String> suffixes = reverseTrie.keysWithPrefix(new StringBuilder(query.substring(start + 1)).reverse().toString())
-                    .stream().map(s -> new StringBuilder(s).reverse().toString()).toList();
-            return prefixes.stream().filter(suffixes::contains).toList();
-        }
-        return List.of(query);
+        WildcardPattern pattern = new WildcardPattern(query);
+        if (pattern.isLiteral()) return prefixes.contains(query) ? List.of(query) : List.of();
+
+        if (pattern.suffix().isEmpty())
+            return prefixes.keysWithPrefix(pattern.prefix()).stream().filter(pattern::matches).toList();
+
+        List<String> withSuffix = suffixes.keysWithPrefix(reverse(pattern.suffix())).stream()
+                .map(TrieWildcardIndex::reverse).filter(pattern::matches).sorted().toList();
+        if (pattern.prefix().isEmpty()) return withSuffix;
+
+        Set<String> withPrefix = new HashSet<>(prefixes.keysWithPrefix(pattern.prefix()));
+        return withSuffix.stream().filter(withPrefix::contains).toList();
     }
+
+    private static String reverse(String term) { return new StringBuilder(term).reverse().toString(); }
 }

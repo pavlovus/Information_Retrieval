@@ -2,88 +2,53 @@ package practice4;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
-public class Trie {
-    private static final int R = 256;
-
-    private Node root;
-    private int n;
-    private static class Node {
-        private final Node[] next = new Node[R];
-        private boolean isString;
+/** Set of strings over any alphabet with fast enumeration of keys by prefix. */
+public final class Trie {
+    private static final class Node {
+        private final Map<Character, Node> children = new TreeMap<>();
+        private boolean isKey;
     }
 
-    public boolean contains(String key) {
-        if (key == null) throw new IllegalArgumentException("Argument to contains() is null");
-        Node x = get(root, key, 0);
-        if (x == null) return false;
-        return x.isString;
-    }
-
-    private Node get(Node x, String key, int d) {
-        if (x == null) return null;
-        if (d == key.length()) return x;
-        char c = key.charAt(d);
-        return get(x.next[c], key, d+1);
-    }
+    private final Node root = new Node();
+    private int size = 0;
 
     public void add(String key) {
-        if (key == null) throw new IllegalArgumentException("Argument to add() is null");
-        root = add(root, key, 0);
+        Node node = root;
+        for (int i = 0; i < key.length(); i++) node = node.children.computeIfAbsent(key.charAt(i), c -> new Node());
+        if (!node.isKey) size++;
+        node.isKey = true;
     }
 
-    private Node add(Node x, String key, int d) {
-        if (x == null) x = new Node();
-        if (d == key.length()) {
-            if (!x.isString) n++;
-            x.isString = true;
-        }
-        else {
-            char c = key.charAt(d);
-            if(c < R) x.next[c] = add(x.next[c], key, d+1);
-        }
-        return x;
+    public int size() { return size; }
+
+    public boolean contains(String key) {
+        Node node = find(key);
+        return node != null && node.isKey;
     }
 
+    /** Keys that start with the prefix, in ascending order. */
     public List<String> keysWithPrefix(String prefix) {
-        List<String> results = new ArrayList<>();
-        Node x = get(root, prefix, 0);
-        collect(x, new StringBuilder(prefix), results);
-        return results;
+        List<String> keys = new ArrayList<>();
+        Node node = find(prefix);
+        if (node != null) collect(node, new StringBuilder(prefix), keys);
+        return keys;
     }
 
-    private void collect(Node x, StringBuilder prefix, List<String> results) {
-        if (x == null) return;
-        if (x.isString) results.add(prefix.toString());
-        for (char c = 0; c < R; c++) {
-            prefix.append(c);
-            collect(x.next[c], prefix, results);
-            prefix.deleteCharAt(prefix.length() - 1);
-        }
+    private Node find(String prefix) {
+        Node node = root;
+        for (int i = 0; i < prefix.length() && node != null; i++) node = node.children.get(prefix.charAt(i));
+        return node;
     }
 
-    public int size() { return n; }
-
-    public void delete(String key) {
-        if (key == null) throw new IllegalArgumentException("Argument to delete() is null");
-        root = delete(root, key, 0);
-    }
-
-    private Node delete(Node x, String key, int d) {
-        if (x == null) return null;
-        if (d == key.length()) {
-            if (x.isString) n--;
-            x.isString = false;
+    private static void collect(Node node, StringBuilder path, List<String> keys) {
+        if (node.isKey) keys.add(path.toString());
+        for (Map.Entry<Character, Node> child : node.children.entrySet()) {
+            path.append(child.getKey());
+            collect(child.getValue(), path, keys);
+            path.setLength(path.length() - 1);
         }
-        else {
-            char c = key.charAt(d);
-            x.next[c] = delete(x.next[c], key, d+1);
-        }
-
-        if (x.isString) return x;
-        for (int c = 0; c < R; c++)
-            if (x.next[c] != null)
-                return x;
-        return null;
     }
 }

@@ -36,16 +36,15 @@ class DocumentCollectionTest {
     @Test
     void unreadableFileDoesNotShiftDocumentIds() throws IOException {
         Files.writeString(dir.resolve("a.txt"), "alpha");
-        writeZip(dir.resolve("b.epub"), "mimetype", "application/epub+zip", "META-INF/container.xml", "<broken");
+        Files.write(dir.resolve("b.bin"), new byte[]{0, 1, 2, 3});
         Files.write(dir.resolve("b.pdf"), "%PDF-1.4 broken".getBytes(StandardCharsets.US_ASCII));
         Files.writeString(dir.resolve("c.txt"), "gamma");
 
         DocumentCollection collection = DocumentCollection.read(dir);
 
-        int last = collection.size() - 1;
-        assertEquals("c.txt", collection.name(last));
-        assertTrue(collection.documents().get(last).text().contains("gamma"));
-        assertTrue(collection.documents().stream().noneMatch(document -> document.name().equals("b.pdf")));
+        assertEquals(2, collection.size());
+        assertEquals("c.txt", collection.name(1));
+        assertEquals("gamma", collection.documents().get(1).text().trim());
     }
 
     @Test

@@ -12,7 +12,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
 
-/** Text files (txt, fb2, epub, html, ...) of a directory tree. Unreadable files are skipped with a warning. */
+/** Text files (txt, html, pdf, fb2, epub) of a directory tree. Files without readable text are skipped with a warning. */
 public final class FileSource implements DocumentSource {
     private static final Logger LOG = LoggerFactory.getLogger(FileSource.class);
 
@@ -44,6 +44,10 @@ public final class FileSource implements DocumentSource {
                 text = tika.parseToString(file);
             } catch (IOException | TikaException e) {
                 LOG.warn("Skipping unreadable file {}: {}", file, e.toString());
+                continue;
+            }
+            if (text.isBlank()) {
+                LOG.warn("Skipping {}: no text found, the format may be unsupported", file);
                 continue;
             }
             consumer.accept(file.getFileName().toString(), new StringReader(text));

@@ -10,11 +10,11 @@ import io.github.pavlovus.ir.ranking.RankedSearcher;
 import io.github.pavlovus.ir.ranking.RankingModel;
 import io.github.pavlovus.ir.ranking.ScoredDocument;
 import io.github.pavlovus.ir.text.Tokenizer;
-import io.github.pavlovus.ir.wildcard.TrigramIndex;
 import io.github.pavlovus.ir.wildcard.WildcardIndex;
 
 import java.io.Closeable;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -92,8 +92,10 @@ public final class SearchEngine implements Closeable {
     public List<String> expand(String pattern) { return wildcards().search(pattern.toLowerCase(Locale.ROOT)); }
 
     private synchronized WildcardIndex wildcards() {
-        if (wildcards == null) wildcards = new TrigramIndex(index.terms());
-        return wildcards;
+        try {
+            if (wildcards == null) wildcards = index.readTrigrams();
+            return wildcards;
+        } catch (IOException e) { throw new UncheckedIOException("Cannot read trigrams", e); }
     }
 
     private int[] union(List<String> terms) {

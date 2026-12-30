@@ -11,6 +11,8 @@ import java.nio.file.Path;
  *   positions.bin   per term: gaps between positions in every document, VByte
  *   documents.bin   per document: title and body length, vector norm, end of the title
  *   titles.bin      titles one after another, UTF-8
+ *   trigrams.bin    trigrams of the terms for wildcard search
+ *   clusters.bin    optional, clusters for approximate search
  * </pre>
  */
 final class IndexFormat {
@@ -22,6 +24,8 @@ final class IndexFormat {
     static final String POSITIONS = "positions.bin";
     static final String DOCUMENTS = "documents.bin";
     static final String TITLES = "titles.bin";
+    static final String TRIGRAMS = "trigrams.bin";
+    static final String CLUSTERS = "clusters.bin";
 
     /** Distance between the last title position and the first body one: phrases must not cross the border. */
     static final int ZONE_GAP = 100;

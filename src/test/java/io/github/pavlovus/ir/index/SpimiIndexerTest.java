@@ -58,7 +58,7 @@ class SpimiIndexerTest {
         Documents.index(dir.resolve("actual"), documents, blockSize).close();
 
         for (String file : List.of(IndexFormat.DICTIONARY, IndexFormat.POSTINGS, IndexFormat.POSITIONS,
-                IndexFormat.DOCUMENTS, IndexFormat.TITLES))
+                IndexFormat.DOCUMENTS, IndexFormat.TITLES, IndexFormat.TRIGRAMS))
             assertEquals(-1, Files.mismatch(dir.resolve("expected").resolve(file), dir.resolve("actual").resolve(file)), file);
     }
 
@@ -71,7 +71,7 @@ class SpimiIndexerTest {
             assertEquals(2, index.documentFrequency("new"));
         }
         try (Stream<Path> files = Files.list(dir)) {
-            assertEquals(Set.of("dictionary.bin", "documents.bin", "positions.bin", "postings.bin", "titles.bin"),
+            assertEquals(Set.of("dictionary.bin", "documents.bin", "positions.bin", "postings.bin", "titles.bin", "trigrams.bin"),
                     files.map(file -> file.getFileName().toString()).collect(Collectors.toSet()));
         }
     }

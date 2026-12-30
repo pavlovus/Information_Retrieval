@@ -4,6 +4,7 @@ import io.github.pavlovus.ir.compression.ByteArray;
 import io.github.pavlovus.ir.compression.CompressedDictionary;
 import io.github.pavlovus.ir.text.DocumentSource;
 import io.github.pavlovus.ir.text.Tokenizer;
+import io.github.pavlovus.ir.wildcard.TrigramIndex;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -67,6 +68,7 @@ public final class SpimiIndexer {
     private void run(DocumentSource source, int limit) throws IOException {
         Files.createDirectories(directory);
         Files.deleteIfExists(IndexFormat.completionMarker(directory));
+        Files.deleteIfExists(Index.clustersFile(directory));
         blockDirectory = Files.createTempDirectory(directory, "blocks");
         try {
             try (DataOutputStream titles = output(IndexFormat.TITLES)) {
@@ -138,8 +140,10 @@ public final class SpimiIndexer {
             });
         }
 
+        CompressedDictionary dictionary = terms.build();
         writeDocuments(squaredNorms);
-        writeDictionary(terms.build(), documentFrequencies.build().toArray(), postingsOffsets.build().toArray(),
+        try (DataOutputStream out = output(IndexFormat.TRIGRAMS)) { new TrigramIndex(dictionary).writeTo(out); }
+        writeDictionary(dictionary, documentFrequencies.build().toArray(), postingsOffsets.build().toArray(),
                 positionsOffsets.build().toArray());
     }
 

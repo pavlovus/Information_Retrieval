@@ -3,6 +3,7 @@ package io.github.pavlovus.ir.index;
 import io.github.pavlovus.ir.compression.CompressedDictionary;
 import io.github.pavlovus.ir.compression.VByte;
 import io.github.pavlovus.ir.positional.PositionalPostings;
+import io.github.pavlovus.ir.wildcard.TrigramIndex;
 
 import java.io.BufferedInputStream;
 import java.io.Closeable;
@@ -22,6 +23,7 @@ import java.util.Arrays;
  * and titles are read from disk on demand. Safe for concurrent use.
  */
 public final class Index implements Closeable {
+    private final Path directory;
     private final CompressedDictionary terms;
     private final int[] documentFrequencies;
     private final long[] postingsOffsets;
@@ -37,6 +39,7 @@ public final class Index implements Closeable {
     private final FileChannel titles;
 
     private Index(Path directory) throws IOException {
+        this.directory = directory;
         try (DataInputStream in = input(directory.resolve(IndexFormat.DICTIONARY))) {
             if (in.readInt() != IndexFormat.MAGIC) throw new IOException("Not an index: " + directory);
             int version = in.readInt();
@@ -66,6 +69,14 @@ public final class Index implements Closeable {
     }
 
     public static boolean exists(Path directory) { return Files.exists(IndexFormat.completionMarker(directory)); }
+
+    /** Place for clusters of the index. Rebuilding the index deletes them. */
+    public static Path clustersFile(Path directory) { return directory.resolve(IndexFormat.CLUSTERS); }
+
+    /** Trigrams of {@link #terms()}, loaded from disk on every call. */
+    public TrigramIndex readTrigrams() throws IOException {
+        try (DataInputStream in = input(directory.resolve(IndexFormat.TRIGRAMS))) { return TrigramIndex.readFrom(in, terms); }
+    }
 
     public int documentCount() { return titleLengths.length; }
 

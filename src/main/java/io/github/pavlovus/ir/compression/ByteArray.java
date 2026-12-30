@@ -23,6 +23,8 @@ public final class ByteArray {
         size += length;
     }
 
+    public void append(ByteArray source) { append(source.bytes, 0, source.size); }
+
     private void ensureCapacity(int extra) {
         int required = Math.addExact(size, extra);
         if (required > bytes.length) {

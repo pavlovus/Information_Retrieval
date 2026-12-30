@@ -5,9 +5,13 @@ import io.github.pavlovus.ir.compression.ByteArray;
 import io.github.pavlovus.ir.compression.CompressedDictionary;
 import io.github.pavlovus.ir.compression.VByte;
 
+import java.io.DataInput;
+import java.io.DataOutput;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +27,7 @@ public final class TrigramIndex implements WildcardIndex {
     private static final int GRAM_LENGTH = 3;
     private static final String PADDING = "  ";
 
+    /** Postings of one trigram while the index is being built. */
     private static final class Postings {
         private final ByteArray gaps = new ByteArray(4);
         private int count = 0;
@@ -30,21 +35,63 @@ public final class TrigramIndex implements WildcardIndex {
     }
 
     private final CompressedDictionary vocabulary;
-    private final Map<String, Postings> grams = new TreeMap<>();
+    private final CompressedDictionary grams;
+    private final int[] counts;
+    private final int[] offsets;
+    private final ByteBuffer postings;
 
     public TrigramIndex(CompressedDictionary vocabulary) {
-        this.vocabulary = vocabulary;
-
+        Map<String, Postings> index = new TreeMap<>();
         int termId = 0;
         for (String term : vocabulary) {
             for (String gram : new HashSet<>(split(PADDING + term + PADDING))) {
-                Postings postings = grams.computeIfAbsent(gram, g -> new Postings());
-                VByte.write(postings.gaps, termId - postings.lastTermId);
-                postings.lastTermId = termId;
-                postings.count++;
+                Postings gramPostings = index.computeIfAbsent(gram, g -> new Postings());
+                VByte.write(gramPostings.gaps, termId - gramPostings.lastTermId);
+                gramPostings.lastTermId = termId;
+                gramPostings.count++;
             }
             termId++;
         }
+
+        this.vocabulary = vocabulary;
+        grams = CompressedDictionary.of(index.keySet());
+        counts = index.values().stream().mapToInt(gramPostings -> gramPostings.count).toArray();
+        offsets = new int[counts.length];
+        ByteArray bytes = new ByteArray(1024);
+        int gramId = 0;
+        for (Postings gramPostings : index.values()) {
+            offsets[gramId++] = bytes.size();
+            bytes.append(gramPostings.gaps);
+        }
+        postings = bytes.view();
+    }
+
+    private TrigramIndex(CompressedDictionary vocabulary, DataInput in) throws IOException {
+        this.vocabulary = vocabulary;
+        grams = CompressedDictionary.readFrom(in);
+        counts = new int[grams.size()];
+        offsets = new int[grams.size()];
+        for (int i = 0; i < counts.length; i++) counts[i] = in.readInt();
+        for (int i = 0; i < offsets.length; i++) offsets[i] = in.readInt();
+        byte[] bytes = new byte[in.readInt()];
+        in.readFully(bytes);
+        postings = ByteBuffer.wrap(bytes);
+    }
+
+    /** Saves trigrams without the vocabulary they refer to. */
+    public void writeTo(DataOutput out) throws IOException {
+        grams.writeTo(out);
+        for (int count : counts) out.writeInt(count);
+        for (int offset : offsets) out.writeInt(offset);
+        byte[] bytes = new byte[postings.capacity()];
+        postings.duplicate().get(bytes);
+        out.writeInt(bytes.length);
+        out.write(bytes);
+    }
+
+    /** @param vocabulary the same terms the index was built from */
+    public static TrigramIndex readFrom(DataInput in, CompressedDictionary vocabulary) throws IOException {
+        return new TrigramIndex(vocabulary, in);
     }
 
     @Override
@@ -55,18 +102,18 @@ public final class TrigramIndex implements WildcardIndex {
     }
 
     private IntStream candidates(WildcardPattern pattern) {
-        List<Postings> postings = new ArrayList<>();
+        List<Integer> gramIds = new ArrayList<>();
         for (String gram : patternGrams(pattern)) {
-            Postings found = grams.get(gram);
-            if (found == null) return IntStream.empty();
-            postings.add(found);
+            int gramId = grams.indexOf(gram);
+            if (gramId < 0) return IntStream.empty();
+            gramIds.add(gramId);
         }
         // Pieces shorter than a trigram cannot narrow the search
-        if (postings.isEmpty()) return IntStream.range(0, vocabulary.size());
+        if (gramIds.isEmpty()) return IntStream.range(0, vocabulary.size());
 
-        postings.sort((a, b) -> Integer.compare(a.count, b.count));
-        int[] result = decode(postings.get(0));
-        for (Postings next : postings.subList(1, postings.size())) result = PostingLists.and(result, decode(next));
+        gramIds.sort(Comparator.comparingInt(gramId -> counts[gramId]));
+        int[] result = termIds(gramIds.get(0));
+        for (int gramId : gramIds.subList(1, gramIds.size())) result = PostingLists.and(result, termIds(gramId));
         return Arrays.stream(result);
     }
 
@@ -89,9 +136,9 @@ public final class TrigramIndex implements WildcardIndex {
         return result;
     }
 
-    private static int[] decode(Postings postings) {
-        ByteBuffer in = postings.gaps.view();
-        int[] termIds = new int[postings.count];
+    private int[] termIds(int gramId) {
+        ByteBuffer in = postings.duplicate().position(offsets[gramId]);
+        int[] termIds = new int[counts[gramId]];
         for (int i = 0, termId = 0; i < termIds.length; i++) termIds[i] = termId += VByte.read(in);
         return termIds;
     }

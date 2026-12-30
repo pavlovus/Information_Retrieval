@@ -8,7 +8,7 @@ import java.io.UncheckedIOException;
 
 @Command(name = "ir", mixinStandardHelpOptions = true, version = "1.0.0",
         description = "Full-text search engine for text files and Wikipedia dumps.",
-        subcommands = {IndexCommand.class, SearchCommand.class, StatsCommand.class})
+        subcommands = {IndexCommand.class, SearchCommand.class, StatsCommand.class, BenchCommand.class})
 public final class Main {
     public static void main(String[] args) { System.exit(commandLine().execute(args)); }
 

@@ -38,6 +38,9 @@ class MainTest {
 
         assertEquals(0, run("stats", index));
         assertTrue(output.toString().contains("Dictionary"));
+
+        assertEquals(0, run("bench", index, "--queries", "3"));
+        assertTrue(output.toString().contains("recall@10"));
     }
 
     @Test

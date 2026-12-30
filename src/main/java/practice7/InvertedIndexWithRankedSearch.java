@@ -1,29 +1,26 @@
 package practice7;
 
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
-import org.apache.commons.lang3.StringUtils;
 import org.apache.lucene.analysis.en.EnglishAnalyzer;
 import practice1.Dictionary;
 import practice2.InvertedIndex;
 import practice5.InvertedIndexWithSPIMI;
+import practice6.CompressedDictionary;
 
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 import java.io.*;
-import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.*;
 
 public class InvertedIndexWithRankedSearch {
     private int totalDocuments;
 
-    private byte[] terms;
+    private CompressedDictionary terms;
     private int[] documentFrequencies;
     private long[] postingsPointers;
-    private int[] blocksPointers;
 
     private final List<Integer> titlesPointers;
 
@@ -34,7 +31,6 @@ public class InvertedIndexWithRankedSearch {
     private long currentBlockSize;
     private final List<File> blocks = new ArrayList<>();
     private final long blockSizeLimit;
-    private static final byte NUMBER_OF_WORDS_PER_BLOCK = 4;
     public static final byte ZONE_TITLE = 0b01;
     private static final double TITLE_WEIGHT = 0.7;
     public static final byte ZONE_BODY  = 0b10;
@@ -57,57 +53,13 @@ public class InvertedIndexWithRankedSearch {
     }
 
     private void compressDictionary(Map<String, InvertedIndex.DictionaryEntry> dictionary) {
-        terms = new byte[calculateMaxBufferSize(dictionary)];
-        documentFrequencies = new int[dictionary.size()];
-        postingsPointers = new long[dictionary.size()];
-        blocksPointers = new int[(int) Math.ceil((double) dictionary.size() / NUMBER_OF_WORDS_PER_BLOCK)];
-
-        Iterator<Map.Entry<String, InvertedIndex.DictionaryEntry>> it = dictionary.entrySet().iterator();
-        int blockIndex = 0;
-        int bytePosition = 0;
-        while (it.hasNext()) {
-            List<Map.Entry<String, InvertedIndex.DictionaryEntry>> block = new ArrayList<>(NUMBER_OF_WORDS_PER_BLOCK);
-
-            while (block.size() < NUMBER_OF_WORDS_PER_BLOCK && it.hasNext()) block.add(it.next());
-
-            blocksPointers[blockIndex] = bytePosition;
-            bytePosition = processBlock(block, bytePosition, blockIndex++);
-        }
-    }
-
-    private int processBlock(List<Map.Entry<String, InvertedIndex.DictionaryEntry>> block, int bytePosition,
-                             int blockIndex) {
-        String prefix = StringUtils.getCommonPrefix(block.stream().map(Map.Entry::getKey).toArray(String[]::new));
-
-        byte[] prefixBytes = prefix.getBytes(StandardCharsets.UTF_8);
-        terms[bytePosition++] = (byte) prefixBytes.length;
-        System.arraycopy(prefixBytes, 0, terms, bytePosition, prefixBytes.length);
-        bytePosition += prefixBytes.length;
-
-        for (int i = 0; i < block.size(); i++) {
-            Map.Entry<String, InvertedIndex.DictionaryEntry> entry = block.get(i);
-            documentFrequencies[blockIndex * NUMBER_OF_WORDS_PER_BLOCK + i] = entry.getValue().documentFrequency;
-            postingsPointers[blockIndex * NUMBER_OF_WORDS_PER_BLOCK + i] = entry.getValue().offset;
-
-            byte[] suffixBytes = entry.getKey().substring(prefix.length()).getBytes(StandardCharsets.UTF_8);
-            terms[bytePosition++] = (byte) suffixBytes.length;
-            System.arraycopy(suffixBytes, 0, terms, bytePosition, suffixBytes.length);
-            bytePosition += suffixBytes.length;
-        }
-
-        return bytePosition;
-    }
-
-    private int calculateMaxBufferSize(Map<String, InvertedIndex.DictionaryEntry> dictionary) {
-        int totalChars = 0;
-
-        for (String term : dictionary.keySet()) totalChars += term.length();
-
-        return totalChars * 2 + dictionary.size() + (int) Math.ceil((double) dictionary.size() / NUMBER_OF_WORDS_PER_BLOCK);
+        terms = CompressedDictionary.of(dictionary.keySet());
+        documentFrequencies = dictionary.values().stream().mapToInt(entry -> entry.documentFrequency).toArray();
+        postingsPointers = dictionary.values().stream().mapToLong(entry -> entry.offset).toArray();
     }
 
     private Map<DocIdWithZone, Integer> getPostings(String term) {
-        int termPointer = binaryTermSearch(term);
+        int termPointer = terms.indexOf(term);
         if (termPointer < 0) return Collections.emptyMap();
 
         long offset = postingsPointers[termPointer];
@@ -159,38 +111,6 @@ public class InvertedIndexWithRankedSearch {
             if ((b & 0x80) != 0) return result;
             shift += 7;
         }
-    }
-
-    private int binaryTermSearch(String term) {
-        int lo = 0, hi = blocksPointers.length - 1;
-        while (lo < hi) {
-            int mid = lo + (hi - lo + 1) / 2;
-            if (decodeTerm(blocksPointers[mid], 0).compareTo(term) <= 0) lo = mid;
-            else hi = mid - 1;
-        }
-
-        for(int i = 0; i < Math.min(NUMBER_OF_WORDS_PER_BLOCK, documentFrequencies.length - lo * NUMBER_OF_WORDS_PER_BLOCK); i++)
-            if(decodeTerm(blocksPointers[lo], i).equals(term)) return lo * NUMBER_OF_WORDS_PER_BLOCK + i;
-
-        return -1;
-    }
-
-    private String decodeTerm(int blocksPointer, int i) {
-        if(i >= NUMBER_OF_WORDS_PER_BLOCK) throw new IllegalArgumentException();
-        ByteBuffer buf = ByteBuffer.wrap(terms);
-        buf.position(blocksPointer);
-
-        byte[] prefixBytes = new byte[buf.get()];
-        buf.get(prefixBytes);
-
-        for (int j = 0; j <= i && buf.hasRemaining(); j++){
-            byte[] suffixBytes = new byte[buf.get()];
-            buf.get(suffixBytes);
-            if (j == i)
-                return new String(prefixBytes, StandardCharsets.UTF_8) + new String(suffixBytes, StandardCharsets.UTF_8);
-        }
-
-        return "";
     }
 
     private Map<String, InvertedIndex.DictionaryEntry> buildIndex(File[] files) throws IOException {
@@ -426,7 +346,7 @@ public class InvertedIndexWithRankedSearch {
         int[] termPointers = new int[tokens.size()];
 
         for (int t = 0; t < tokens.size(); t++){
-            termPointers[t] = binaryTermSearch(tokens.get(t));
+            termPointers[t] = terms.indexOf(tokens.get(t));
             Map<DocIdWithZone, Integer> postings = getPostings(tokens.get(t));
             for (DocIdWithZone posting : postings.keySet()) {
                 if (posting.zone == ZONE_TITLE) titleMatches.computeIfAbsent(posting.docId, k -> new HashMap<>())

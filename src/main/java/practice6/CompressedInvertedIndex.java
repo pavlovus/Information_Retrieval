@@ -5,11 +5,9 @@
 package practice6;
 
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
-import org.apache.lucene.analysis.en.EnglishAnalyzer;
-import practice1.Dictionary;
-import practice1.Dictionary.FileUtil;
-import practice1.Dictionary.Tokenizer;
-import practice2.InvertedIndex.DictionaryEntry;
+import practice1.DocumentCollection;
+import practice1.Tokenizer;
+import practice5.InvertedIndexWithSPIMI.DictionaryEntry;
 import practice5.InvertedIndexWithSPIMI.TermToBlock;
 import practice5.InvertedIndexWithSPIMI.XMLTextReader;
 
@@ -20,8 +18,6 @@ import javax.xml.stream.XMLStreamReader;
 import java.io.*;
 import java.nio.file.Files;
 import java.util.*;
-
-import static practice2.InvertedIndex.and;
 
 public class CompressedInvertedIndex {
     private CompressedDictionary terms;
@@ -49,7 +45,7 @@ public class CompressedInvertedIndex {
         this.blockDirectory = blockDirectory;
         this.docTitlesFile = docTitlesFile;
         this.titlesPointers = new ArrayList<>();
-        File[] files = FileUtil.getAll(startFile).toArray(new File[0]);
+        File[] files = DocumentCollection.listFiles(startFile.toPath()).stream().map(java.nio.file.Path::toFile).toArray(File[]::new);
         currentBlockSize = 0;
         compressDictionary(buildIndex(files));
     }
@@ -149,7 +145,7 @@ public class CompressedInvertedIndex {
 
         XMLInputFactory factory = XMLInputFactory.newInstance();
         XMLStreamReader reader = factory.createXMLStreamReader(inputStream);
-        Tokenizer tokenizer = new Tokenizer(new EnglishAnalyzer());
+        Tokenizer tokenizer = Tokenizer.english();
 
         int docId = startingDocId;
         String currentTitle = null;
@@ -169,7 +165,8 @@ public class CompressedInvertedIndex {
 
                     Reader xmlTextReader = new XMLTextReader(reader);
 
-                    Set<String> tokens = tokenizer.tokenizeUnique(xmlTextReader);
+                    Set<String> tokens = new HashSet<>();
+                    tokenizer.forEach(xmlTextReader, (term, position) -> tokens.add(term));
                     spimiInvert(tokens, blockDictionary, docId);
 
                     currentTitle = null;
@@ -299,8 +296,8 @@ public class CompressedInvertedIndex {
     }
 
     public List<String> booleanSearch(String query) {
-        Dictionary.Tokenizer tokenizer = new Tokenizer(new EnglishAnalyzer());
-        List<Integer> postingsOfResult = search(tokenizer.tokenize(query));
+        Tokenizer tokenizer = Tokenizer.english();
+        List<Integer> postingsOfResult = search(tokenizer.terms(query));
         return  getTitles(postingsOfResult);
     }
 
@@ -312,7 +309,8 @@ public class CompressedInvertedIndex {
 
         List<Integer> result = postingLists.get(0);
         for (int i = 1; i < postingLists.size(); i++) {
-            result = and(result, postingLists.get(i));
+            Set<Integer> other = new HashSet<>(postingLists.get(i));
+            result = result.stream().filter(other::contains).toList();
             if (result.isEmpty()) return List.of();
         }
 

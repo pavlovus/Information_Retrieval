@@ -9,10 +9,9 @@
 package practice5;
 
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
-import org.apache.lucene.analysis.en.EnglishAnalyzer;
-import practice1.Dictionary.Tokenizer;
-import practice1.Dictionary.FileUtil;
-import practice2.InvertedIndex.DictionaryEntry;
+
+import practice1.DocumentCollection;
+import practice1.Tokenizer;
 
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
@@ -43,7 +42,7 @@ public class InvertedIndexWithSPIMI {
         this.listFile = listFile;
         this.blockDirectory = blockDirectory;
         this.docTitlesFile = docTitlesFile;
-        File[] files = FileUtil.getAll(startFile).toArray(new File[0]);
+        File[] files = DocumentCollection.listFiles(startFile.toPath()).stream().map(java.nio.file.Path::toFile).toArray(File[]::new);
         buildIndex(files);
     }
 
@@ -77,7 +76,7 @@ public class InvertedIndexWithSPIMI {
 
         XMLInputFactory factory = XMLInputFactory.newInstance();
         XMLStreamReader reader = factory.createXMLStreamReader(inputStream);
-        Tokenizer tokenizer = new Tokenizer(new EnglishAnalyzer());
+        Tokenizer tokenizer = Tokenizer.english();
 
         int docId = startingDocId;
         String currentTitle = null;
@@ -96,7 +95,8 @@ public class InvertedIndexWithSPIMI {
 
                     Reader xmlTextReader = new XMLTextReader(reader);
 
-                    Set<String> tokens = tokenizer.tokenizeUnique(xmlTextReader);
+                    Set<String> tokens = new HashSet<>();
+                    tokenizer.forEach(xmlTextReader, (term, position) -> tokens.add(term));
                     spimiInvert(tokens, blockDictionary, docId);
 
                     currentTitle = null;
@@ -282,5 +282,17 @@ public class InvertedIndexWithSPIMI {
         public String getTerm() { return term; }
         public int getBlockId() { return blockId; }
         public int getTermFrequency() { return termFrequency; }
+    }
+
+    public static class DictionaryEntry {
+        public long offset;
+        public int documentFrequency;
+        /** Number of stored postings; exceeds the document frequency when title and body are indexed separately. */
+        public int postingsCount;
+
+        public DictionaryEntry(long offset, int documentFrequency) {
+            this.offset = offset;
+            this.documentFrequency = documentFrequency;
+        }
     }
 }

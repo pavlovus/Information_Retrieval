@@ -1,9 +1,9 @@
 package practice8;
 
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
-import org.apache.lucene.analysis.en.EnglishAnalyzer;
-import practice1.Dictionary;
-import practice2.InvertedIndex;
+import practice1.DocumentCollection;
+import practice1.Tokenizer;
+import practice5.InvertedIndexWithSPIMI.DictionaryEntry;
 import practice5.InvertedIndexWithSPIMI;
 import practice6.CompressedDictionary;
 import practice7.InvertedIndexWithRankedSearch.DocIdWithZone;
@@ -52,7 +52,7 @@ public class InvertedIndexWithClusterPruning {
         this.blockDirectory = blockDirectory;
         this.docTitlesFile = docTitlesFile;
         this.titlesPointers = new ArrayList<>();
-        File[] files = Dictionary.FileUtil.getAll(startFile).toArray(new File[0]);
+        File[] files = DocumentCollection.listFiles(startFile.toPath()).stream().map(java.nio.file.Path::toFile).toArray(File[]::new);
         currentBlockSize = 0;
         compressDictionary(buildIndex(files));
 
@@ -62,7 +62,7 @@ public class InvertedIndexWithClusterPruning {
         clusterizeVectors(leaderVectors, leaders);
     }
 
-    private void compressDictionary(Map<String, InvertedIndex.DictionaryEntry> dictionary) {
+    private void compressDictionary(Map<String, DictionaryEntry> dictionary) {
         terms = CompressedDictionary.of(dictionary.keySet());
         documentFrequencies = dictionary.values().stream().mapToInt(entry -> entry.documentFrequency).toArray();
         postingsCounts = dictionary.values().stream().mapToInt(entry -> entry.postingsCount).toArray();
@@ -123,7 +123,7 @@ public class InvertedIndexWithClusterPruning {
         }
     }
 
-    private Map<String, InvertedIndex.DictionaryEntry> buildIndex(File[] files) throws IOException {
+    private Map<String, DictionaryEntry> buildIndex(File[] files) throws IOException {
         int docId = 0;
         Map<String, Map<DocIdWithZone, Integer>> blockDictionary = new HashMap<>();
 
@@ -137,7 +137,7 @@ public class InvertedIndexWithClusterPruning {
             }
 
             if (!blockDictionary.isEmpty()) flushBlock(blockDictionary);
-            Map<String, InvertedIndex.DictionaryEntry> result = mergeBlocks(listFile);
+            Map<String, DictionaryEntry> result = mergeBlocks(listFile);
             totalDocuments = docId;
             return result;
         }
@@ -155,7 +155,7 @@ public class InvertedIndexWithClusterPruning {
 
         XMLInputFactory factory = XMLInputFactory.newInstance();
         XMLStreamReader reader = factory.createXMLStreamReader(inputStream);
-        Dictionary.Tokenizer tokenizer = new Dictionary.Tokenizer(new EnglishAnalyzer());
+        Tokenizer tokenizer = Tokenizer.english();
 
         int docId = startingDocId;
         String currentTitle = null;
@@ -173,11 +173,13 @@ public class InvertedIndexWithClusterPruning {
                     titlesPointers.add(offset);
                     docTitlesOut.writeUTF(currentTitle);
 
-                    processTokens(tokenizer.tokenize(currentTitle), blockDictionary, docId, ZONE_TITLE);
+                    processTokens(tokenizer.terms(currentTitle), blockDictionary, docId, ZONE_TITLE);
 
                     Reader xmlTextReader = new InvertedIndexWithSPIMI.XMLTextReader(reader);
 
-                    processTokens(tokenizer.tokenize(xmlTextReader), blockDictionary, docId, ZONE_BODY);
+                    List<String> bodyTerms = new ArrayList<>();
+                    tokenizer.forEach(xmlTextReader, (term, position) -> bodyTerms.add(term));
+                    processTokens(bodyTerms, blockDictionary, docId, ZONE_BODY);
 
                     currentTitle = null;
                 }
@@ -234,8 +236,8 @@ public class InvertedIndexWithClusterPruning {
         return block;
     }
 
-    private Map<String, InvertedIndex.DictionaryEntry> mergeBlocks(File listFile) throws IOException {
-        Map<String, InvertedIndex.DictionaryEntry> dictionary = new TreeMap<>();
+    private Map<String, DictionaryEntry> mergeBlocks(File listFile) throws IOException {
+        Map<String, DictionaryEntry> dictionary = new TreeMap<>();
         // Blocks are merged in creation order, which keeps document ids ascending within a term.
         // Only blocks of this run are taken, whatever else the directory contains.
         File[] blockFiles = blocks.toArray(new File[0]);
@@ -259,7 +261,7 @@ public class InvertedIndexWithClusterPruning {
                 String currentTerm = current.getTerm();
                 int blockId = current.getBlockId();
                 int totalDf = current.getTermFrequency();
-                dictionary.put(currentTerm, new InvertedIndex.DictionaryEntry(offset, 0));
+                dictionary.put(currentTerm, new DictionaryEntry(offset, 0));
 
                 List<long[]> allPostings = new ArrayList<>();
 
@@ -312,7 +314,7 @@ public class InvertedIndexWithClusterPruning {
                     }
                 }
 
-                InvertedIndex.DictionaryEntry entry = dictionary.get(currentTerm);
+                DictionaryEntry entry = dictionary.get(currentTerm);
                 entry.postingsCount = totalDf;
                 entry.documentFrequency = (int) allPostings.stream().mapToLong(p -> p[1]).distinct().count();
             }
@@ -343,8 +345,8 @@ public class InvertedIndexWithClusterPruning {
     }
 
     public List<StringWithScore> rankedSearch(String query) {
-        Dictionary.Tokenizer tokenizer = new Dictionary.Tokenizer(new EnglishAnalyzer());
-        List<Map.Entry<Integer, Float>> scoredPostings = search(tokenizer.tokenize(query));
+        Tokenizer tokenizer = Tokenizer.english();
+        List<Map.Entry<Integer, Float>> scoredPostings = search(tokenizer.terms(query));
         List<StringWithScore> result = new ArrayList<>(scoredPostings.size());
 
         for( Map.Entry<Integer, Float> p : scoredPostings )

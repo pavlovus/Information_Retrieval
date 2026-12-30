@@ -1,6 +1,8 @@
 package io.github.pavlovus.ir.ranking;
 
 import io.github.pavlovus.ir.index.Index;
+import io.github.pavlovus.ir.index.Postings;
+import io.github.pavlovus.ir.index.TermWeighting;
 import io.github.pavlovus.ir.testkit.Documents;
 import io.github.pavlovus.ir.text.Tokenizer;
 import org.junit.jupiter.api.Test;
@@ -102,6 +104,39 @@ class RankingTest {
                 assertEquals(expected.clusterOf(docId), loaded.clusterOf(docId));
             }
         }
+    }
+
+    @Test
+    void everyDocumentFollowsTheMostSimilarLeader() throws IOException {
+        try (Index index = Documents.index(dir, Documents.random(300, 30, 3000, 8), Long.MAX_VALUE)) {
+            DocumentClusters clusters = DocumentClusters.build(index, 1);
+            double[][] vectors = new double[index.documentCount()][index.terms().size()];
+            for (int termId = 0; termId < index.terms().size(); termId++) {
+                Postings postings = index.postings(termId);
+                for (int i = 0; i < postings.size(); i++)
+                    vectors[postings.docIds()[i]][termId] = TermWeighting.weight(postings.titleFrequencies()[i],
+                            postings.bodyFrequencies()[i], postings.size(), index.documentCount());
+            }
+
+            for (int docId = 0; docId < vectors.length; docId++) {
+                double best = 0;
+                for (int cluster = 0; cluster < clusters.size(); cluster++)
+                    best = Math.max(best, cosine(vectors[docId], vectors[clusters.leader(cluster)]));
+
+                int own = clusters.clusterOf(docId);
+                assertEquals(best, own < 0 ? 0 : cosine(vectors[docId], vectors[clusters.leader(own)]), 1e-5);
+            }
+        }
+    }
+
+    private static double cosine(double[] a, double[] b) {
+        double product = 0, squaredA = 0, squaredB = 0;
+        for (int i = 0; i < a.length; i++) {
+            product += a[i] * b[i];
+            squaredA += a[i] * a[i];
+            squaredB += b[i] * b[i];
+        }
+        return product / Math.sqrt(squaredA * squaredB);
     }
 
     @Test

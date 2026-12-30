@@ -20,6 +20,7 @@ public class InvertedIndexWithRankedSearch {
 
     private CompressedDictionary terms;
     private int[] documentFrequencies;
+    private int[] postingsCounts;
     private long[] postingsPointers;
 
     private final List<Integer> titlesPointers;
@@ -55,6 +56,7 @@ public class InvertedIndexWithRankedSearch {
     private void compressDictionary(Map<String, InvertedIndex.DictionaryEntry> dictionary) {
         terms = CompressedDictionary.of(dictionary.keySet());
         documentFrequencies = dictionary.values().stream().mapToInt(entry -> entry.documentFrequency).toArray();
+        postingsCounts = dictionary.values().stream().mapToInt(entry -> entry.postingsCount).toArray();
         postingsPointers = dictionary.values().stream().mapToLong(entry -> entry.offset).toArray();
     }
 
@@ -63,7 +65,7 @@ public class InvertedIndexWithRankedSearch {
         if (termPointer < 0) return Collections.emptyMap();
 
         long offset = postingsPointers[termPointer];
-        int frequency = documentFrequencies[termPointer];
+        int frequency = postingsCounts[termPointer];
         Map<DocIdWithZone, Integer> postings = new HashMap<>(frequency);
 
         try (RandomAccessFile raf = new RandomAccessFile(listFile, "r")) {
@@ -301,7 +303,9 @@ public class InvertedIndexWithRankedSearch {
                     }
                 }
 
-                dictionary.get(currentTerm).documentFrequency = totalDf;
+                InvertedIndex.DictionaryEntry entry = dictionary.get(currentTerm);
+                entry.postingsCount = totalDf;
+                entry.documentFrequency = (int) allPostings.stream().mapToLong(p -> p[1]).distinct().count();
             }
         }
 

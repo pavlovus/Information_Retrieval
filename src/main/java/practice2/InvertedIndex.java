@@ -189,6 +189,8 @@ public class InvertedIndex {
     public static class DictionaryEntry {
         public long offset;
         public int documentFrequency;
+        /** Number of stored postings; exceeds the document frequency when title and body are indexed separately. */
+        public int postingsCount;
 
         public DictionaryEntry(long offset, int documentFrequency) {
             this.offset = offset;
